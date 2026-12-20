@@ -1,6 +1,7 @@
 """The Python emulator must reproduce the recorded TypeScript behaviour byte for byte.
 
-Golden files come from scripts/dump-golden.ts (the original TS implementation).
+Golden files were recorded from the original TypeScript implementation (scripts/dump-golden.ts in git
+history, commit d682c36) before it was removed.
 """
 
 import json

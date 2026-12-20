@@ -1,5 +1,21 @@
 # HoneyIOS — plan: rewrite the core in Python, then finish the app (real AI attack, GUI terminals, evaluation, cloud VM)
 
+## Status
+- [x] Phase 0 — plan in repo, branch `python-rewrite` (2026-12-20)
+- [x] Phase R — Python rewrite at parity (2026-12-20): 131 tests; golden files match the TS version;
+  browser check of the dashboard against the Python backend. TS backend removed.
+  Fixed during the port: asyncssh's line editor (double echo, whole-line input) disabled.
+  Known TS bugs kept for parity, to fix in Phase 6: overlap error names the interface being configured;
+  `ssh`/`telnet` commands rejected as invalid.
+- [ ] Phase 1 — real LLM attacker
+- [ ] Phase 2 — live detection and mid-session blocking
+- [ ] Phase 3 — separate attacker identities
+- [ ] Phase 4 — GUI terminals + Attack Lab
+- [ ] Phase 5 — evaluation harness
+- [ ] Phase 6 — fake-router gaps
+- [ ] Phase 7 — cloud VM
+- [ ] Phase 8 — docs and dissertation
+
 ## Context
 
 HoneyIOS (`D:\2-college\anul-II-tin\project\honeyios`, GitHub `AndreiLungu64/honeyios`) is a fake Cisco router

@@ -24,6 +24,7 @@ honeyios-db-create = "honeyios.collector.migrate:create_db_main"
 honeyios-db-reset = "honeyios.collector.migrate:reset_db_main"
 honeyios-attack = "honeyios.attacker.main:main"
 honeyios-simulate = "honeyios.simulate:main"
+honeyios-schema = "honeyios.shared.schema:main"
 
 [build-system]
 requires = ["hatchling"]

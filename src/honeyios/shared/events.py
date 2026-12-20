@@ -39,7 +39,14 @@ DatetimeStr = Annotated[str, AfterValidator(_check_datetime)]
 
 
 class CamelModel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="ignore")
+    # Fields with defaults (like each event's `type`) are always sent, so the generated TypeScript
+    # types mark them required and the dashboard can narrow on `type`.
+    model_config = ConfigDict(
+        alias_generator=to_camel,
+        populate_by_name=True,
+        extra="ignore",
+        json_schema_serialization_defaults_required=True,
+    )
 
     def wire(self) -> dict[str, Any]:
         """The JSON-ready form sent over the network and stored as the payload."""

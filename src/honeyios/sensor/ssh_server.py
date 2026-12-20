@@ -151,5 +151,8 @@ async def start_ssh_server(
         server_host_keys=[host_key],
         server_version=SERVER_VERSION,
         encoding="utf-8",
+        # asyncssh's own line editor would echo a second time and deliver whole lines, hiding the
+        # keystroke timing the classifier relies on. The session does echo and line editing itself.
+        line_editor=False,
         keepalive_interval=0,
     )

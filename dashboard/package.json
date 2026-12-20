@@ -1,0 +1,24 @@
+{
+  "name": "honeyios-dashboard",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json && vite build",
+    "typecheck": "tsc -p tsconfig.json",
+    "gen:types": "json2ts -i src/generated/events.schema.json -o src/generated/events.ts --unreachableDefinitions --additionalProperties false --bannerComment \"/* Generated from the Python event models (uv run honeyios-schema, then npm run gen:types). Do not edit. */\""
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.12",
+    "@types/react-dom": "18.3.1",
+    "@vitejs/plugin-react": "4.3.4",
+    "json-schema-to-typescript": "15.0.4",
+    "typescript": "5.6.3",
+    "vite": "5.4.11"
+  }
+}

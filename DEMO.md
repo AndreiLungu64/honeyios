@@ -6,9 +6,10 @@ reacting to the prompt injection, and blocking it. Everything runs on your own m
 ## One-time setup
 
 ```bash
-npm install
-npm run db:create -w @honeyios/collector   # creates the honeyios database
-npm run migrate -w @honeyios/collector      # creates the tables
+uv sync                          # Python environment
+cd dashboard && npm install      # dashboard
+uv run honeyios-db-create        # creates the honeyios database
+uv run honeyios-migrate          # creates the tables
 ```
 Set your PostgreSQL password in `.env` (DATABASE_URL) first.
 
@@ -35,30 +36,29 @@ This runs the attacker from inside the app (provider `ATTACKER_LLM`, `mock` by d
 ## Start the three services (one terminal each, or background)
 
 ```bash
-npm run collector    # port 4000
-npm run sensor       # SSH 2222, Telnet 2323
-npm run dashboard    # http://localhost:5173
+uv run honeyios-collector    # port 4000
+uv run honeyios-sensor       # SSH 2222, Telnet 2323
+cd dashboard && npm run dev  # http://localhost:5173
 ```
 
 Open the dashboard on the left. Clear any old data first:
 ```bash
-npm run db:reset -w @honeyios/collector -- --yes
+uv run honeyios-db-reset --yes
 ```
 
 ## The attack (right window)
 
 ```bash
-npm run start -w @honeyios/attacker
+uv run honeyios-attack
 ```
 
-Out of the box this uses `ATTACKER_LLM=mock`: a scripted stand-in, so nothing needs
-installing. To use a **real** LLM, edit `.env`:
+Out of the box this uses `ATTACKER_LLM=mock`: a scripted stand-in (not a real AI), so nothing
+needs installing. To use a **real** LLM, edit `.env`:
 
 - **Local, free (Ollama):** install Ollama, `ollama pull llama3.1`, then set
   `ATTACKER_LLM=ollama`.
-- **Anthropic:** `ATTACKER_LLM=anthropic`, `ATTACKER_API_KEY=<key>`, `ATTACKER_MODEL=claude-opus-4-8`.
-- **OpenAI / OpenRouter / LM Studio:** `ATTACKER_LLM=openai`, set `ATTACKER_BASE_URL`,
-  `ATTACKER_API_KEY`, `ATTACKER_MODEL`.
+- **OpenAI-compatible APIs (OpenAI, OpenRouter, LM Studio, Gemini):** `ATTACKER_LLM=openai`, set
+  `ATTACKER_BASE_URL`, `ATTACKER_API_KEY`, `ATTACKER_MODEL`.
 
 ## What the audience sees
 
@@ -87,7 +87,7 @@ connect with any normal SSH client — nothing here is simulated except the fake
 **Capture the real packets of an attack and open them in Wireshark:**
 
 ```bash
-npm run capture
+powershell -ExecutionPolicy Bypass -File scripts/capture-attack.ps1
 ```
 
 This resets the demo, captures TCP port 2222 on the loopback with Wireshark's own
@@ -112,6 +112,6 @@ dashboard and in the Network view.
 ## Reset between runs
 
 ```bash
-npm run db:reset -w @honeyios/collector -- --yes
+uv run honeyios-db-reset --yes
 ```
 This also clears blocks, so the attacker can connect again.

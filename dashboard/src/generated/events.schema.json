@@ -1,0 +1,353 @@
+{
+  "title": "HoneyiosSchema",
+  "type": "object",
+  "properties": {
+    "event": {
+      "$ref": "#/$defs/SensorEvent"
+    },
+    "label": {
+      "$ref": "#/$defs/SessionLabel"
+    }
+  },
+  "required": [
+    "event",
+    "label"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "AuthAttemptEvent": {
+      "properties": {
+        "eventId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sensorId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "type": {
+          "const": "auth_attempt",
+          "default": "auth_attempt",
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string"
+        },
+        "accepted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "eventId",
+        "sessionId",
+        "sensorId",
+        "ts",
+        "type",
+        "username",
+        "password",
+        "accepted"
+      ],
+      "title": "AuthAttemptEvent",
+      "type": "object"
+    },
+    "CommandEvent": {
+      "properties": {
+        "eventId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sensorId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "type": {
+          "const": "command",
+          "default": "command",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "user",
+            "privileged",
+            "config",
+            "config-if"
+          ],
+          "type": "string"
+        },
+        "input": {
+          "type": "string"
+        },
+        "outputSource": {
+          "enum": [
+            "template",
+            "error",
+            "trap"
+          ],
+          "type": "string"
+        },
+        "outputChars": {
+          "type": "integer"
+        },
+        "latencyMs": {
+          "type": "number"
+        },
+        "thinkMs": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "keystrokes": {
+          "$ref": "#/$defs/KeystrokeStats"
+        },
+        "violations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "eventId",
+        "sessionId",
+        "sensorId",
+        "ts",
+        "type",
+        "mode",
+        "input",
+        "outputSource",
+        "outputChars",
+        "latencyMs",
+        "thinkMs",
+        "keystrokes",
+        "violations"
+      ],
+      "title": "CommandEvent",
+      "type": "object"
+    },
+    "KeystrokeStats": {
+      "properties": {
+        "chunks": {
+          "type": "integer"
+        },
+        "medianInterKeyMs": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backspaces": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "chunks",
+        "medianInterKeyMs",
+        "backspaces"
+      ],
+      "title": "KeystrokeStats",
+      "type": "object"
+    },
+    "SessionEndEvent": {
+      "properties": {
+        "eventId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sensorId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "type": {
+          "const": "session_end",
+          "default": "session_end",
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "client_exit",
+            "idle_timeout",
+            "max_duration",
+            "max_commands",
+            "error",
+            "auth_failed"
+          ],
+          "type": "string"
+        },
+        "loginSuccess": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "eventId",
+        "sessionId",
+        "sensorId",
+        "ts",
+        "type",
+        "reason",
+        "loginSuccess"
+      ],
+      "title": "SessionEndEvent",
+      "type": "object"
+    },
+    "SessionStartEvent": {
+      "properties": {
+        "eventId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sensorId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "type": {
+          "const": "session_start",
+          "default": "session_start",
+          "type": "string"
+        },
+        "protocol": {
+          "enum": [
+            "ssh",
+            "telnet",
+            "local"
+          ],
+          "type": "string"
+        },
+        "srcIp": {
+          "type": "string"
+        },
+        "srcPort": {
+          "type": "integer"
+        },
+        "clientVersion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "region": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "eventId",
+        "sessionId",
+        "sensorId",
+        "ts",
+        "type",
+        "protocol",
+        "srcIp",
+        "srcPort",
+        "clientVersion",
+        "region"
+      ],
+      "title": "SessionStartEvent",
+      "type": "object"
+    },
+    "TrapHitEvent": {
+      "properties": {
+        "eventId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sensorId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "type": {
+          "const": "trap_hit",
+          "default": "trap_hit",
+          "type": "string"
+        },
+        "trapId": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "eventId",
+        "sessionId",
+        "sensorId",
+        "ts",
+        "type",
+        "trapId",
+        "evidence"
+      ],
+      "title": "TrapHitEvent",
+      "type": "object"
+    },
+    "SensorEvent": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SessionStartEvent"
+        },
+        {
+          "$ref": "#/$defs/AuthAttemptEvent"
+        },
+        {
+          "$ref": "#/$defs/CommandEvent"
+        },
+        {
+          "$ref": "#/$defs/TrapHitEvent"
+        },
+        {
+          "$ref": "#/$defs/SessionEndEvent"
+        }
+      ],
+      "title": "SensorEvent"
+    },
+    "SessionLabel": {
+      "enum": [
+        "scanner",
+        "script",
+        "human",
+        "ai_agent",
+        "unknown"
+      ],
+      "type": "string",
+      "title": "SessionLabel"
+    }
+  }
+}

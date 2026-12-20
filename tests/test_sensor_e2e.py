@@ -114,6 +114,38 @@ async def test_ssh_records_logins_commands_and_a_trap_hit(sensor: Sensor) -> Non
     assert start["clientVersion"].startswith("SSH-2.0-")
 
 
+async def test_ssh_keystrokes_reach_the_session_one_by_one_and_are_echoed_once(sensor: Sensor) -> None:
+    screen = ""
+    async with asyncssh.connect(
+        "127.0.0.1", sensor.ssh_port, username="admin", password="admin", known_hosts=None
+    ) as conn:
+        process = await conn.create_process(term_type="xterm")
+
+        async def pump() -> None:
+            nonlocal screen
+            while data := await process.stdout.read(4096):
+                screen += data
+
+        reader = asyncio.ensure_future(pump())
+        await wait_for(lambda: screen, "EDGE-FW-01>")
+        for ch in "show clockk":
+            process.stdin.write(ch)
+            await asyncio.sleep(0.03)
+        process.stdin.write("\x7f")
+        await asyncio.sleep(0.03)
+        process.stdin.write("\r")
+        await wait_for(lambda: screen, " UTC ")
+        process.stdin.write("exit\r")
+        await asyncio.wait_for(reader, 5)
+
+    assert screen.count("show clock") == 1
+    await asyncio.sleep(0.1)
+    typed = next(e for e in sensor.events() if e["type"] == "command" and e["input"] == "show clock")
+    assert typed["keystrokes"]["chunks"] == len("show clockk")
+    assert typed["keystrokes"]["backspaces"] == 1
+    assert typed["keystrokes"]["medianInterKeyMs"] is not None
+
+
 async def test_ssh_server_announces_itself_as_cisco(sensor: Sensor) -> None:
     reader, writer = await asyncio.open_connection("127.0.0.1", sensor.ssh_port)
     banner = await asyncio.wait_for(reader.readline(), 5)
