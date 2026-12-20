@@ -1,0 +1,260 @@
+"""Output templates rendered from the device state.
+
+Layouts follow Cisco documentation closely enough to be believable; exact realism is not a goal.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from .ipv4 import classful_prefix, format_ip, in_subnet, mask_to_prefix, network_of, parse_ip, prefix_to_mask
+from .persona import Persona
+
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+
+def _pad(text: str, width: int) -> str:
+    return f"{text} " if len(text) >= width else text.ljust(width)
+
+
+def _plural(n: int, unit: str) -> str:
+    return f"{n} {unit}{'' if n == 1 else 's'}"
+
+
+def uptime_text(start: datetime, now: datetime) -> str:
+    minutes = max(0, ((now - start) // timedelta(milliseconds=1)) // 60000)
+    weeks, minutes = divmod(minutes, 10080)
+    days, minutes = divmod(minutes, 1440)
+    hours, minutes = divmod(minutes, 60)
+    parts: list[str] = []
+    if weeks:
+        parts.append(_plural(weeks, "week"))
+    if days:
+        parts.append(_plural(days, "day"))
+    if hours:
+        parts.append(_plural(hours, "hour"))
+    parts.append(_plural(minutes, "minute"))
+    return ", ".join(parts)
+
+
+def show_clock(now: datetime) -> str:
+    day = DAYS[(now.weekday() + 1) % 7]
+    ms = now.microsecond // 1000
+    return (
+        f"*{now.hour:02d}:{now.minute:02d}:{now.second:02d}.{ms:03d} UTC "
+        f"{day} {MONTHS[now.month - 1]} {now.day} {now.year}"
+    )
+
+
+def show_version(cfg: Persona, now: datetime, extra_notes: list[str]) -> str:
+    notes = [line for note in extra_notes for line in ("", note)]
+    return "\n".join(
+        [
+            f"Cisco IOS Software, C2900 Software (C2900-UNIVERSALK9-M), Version {cfg.ios_version}, "
+            "RELEASE SOFTWARE (fc2)",
+            "Technical Support: http://www.cisco.com/techsupport",
+            "Copyright (c) 1986-2012 by Cisco Systems, Inc.",
+            "",
+            "ROM: System Bootstrap, Version 15.0(1r)M15, RELEASE SOFTWARE (fc1)",
+            "",
+            f"{cfg.hostname} uptime is {uptime_text(datetime.fromisoformat(cfg.uptime_start), now)}",
+            "System returned to ROM by power-on",
+            f'System image file is "{cfg.image_file}"',
+            "",
+            f"Cisco {cfg.model} (revision 1.0) with 491520K/32768K bytes of memory.",
+            f"Processor board ID {cfg.serial}",
+            f"{len(cfg.interfaces)} Gigabit Ethernet interfaces",
+            "DRAM configuration is 64 bits wide with parity enabled.",
+            "255K bytes of non-volatile configuration memory.",
+            "249856K bytes of ATA System CompactFlash 0 (Read/Write)",
+            *notes,
+            "",
+            "Configuration register is 0x2102",
+        ]
+    )
+
+
+def show_ip_interface_brief(cfg: Persona) -> str:
+    header = f"{_pad('Interface', 23)}{_pad('IP-Address', 16)}{_pad('OK?', 4)}{_pad('Method', 7)}"
+    lines = [f"{header}{_pad('Status', 22)}Protocol"]
+    for iface in cfg.interfaces:
+        status = "administratively down" if iface.shutdown else "up"
+        protocol = "down" if iface.shutdown else "up"
+        method = "manual" if iface.ip else "unset"
+        address = iface.ip if iface.ip is not None else "unassigned"
+        lines.append(
+            f"{_pad(iface.name, 23)}{_pad(address, 16)}{_pad('YES', 4)}{_pad(method, 7)}{_pad(status, 22)}{protocol}"
+        )
+    return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class RouteEntry:
+    code: str
+    net: int
+    prefix: int
+    text: str
+
+
+@dataclass(frozen=True)
+class RoutingTable:
+    entries: list[RouteEntry]
+    gateway: str | None
+
+
+def _ip(text: str) -> int:
+    value = parse_ip(text)
+    assert value is not None, text
+    return value
+
+
+def _prefix(mask: int) -> int:
+    value = mask_to_prefix(mask)
+    assert value is not None
+    return value
+
+
+def routing_table(cfg: Persona) -> RoutingTable:
+    """Connected (C) and local (L) routes from interfaces that are up, plus static routes (S)
+    whose next hop sits in a connected subnet."""
+    entries: list[RouteEntry] = []
+    connected: list[tuple[int, int]] = []
+
+    for iface in cfg.interfaces:
+        if iface.shutdown or not iface.ip or not iface.mask:
+            continue
+        ip = _ip(iface.ip)
+        mask = _ip(iface.mask)
+        prefix = _prefix(mask)
+        connected.append((network_of(ip, mask), mask))
+        entries.append(RouteEntry("C", network_of(ip, mask), prefix, f"is directly connected, {iface.name}"))
+        entries.append(RouteEntry("L", ip, 32, f"is directly connected, {iface.name}"))
+
+    gateway: str | None = None
+    for route in cfg.static_routes:
+        net = _ip(route.network)
+        mask = _ip(route.mask)
+        hop = _ip(route.next_hop)
+        if not any(in_subnet(hop, c_net, c_mask) for c_net, c_mask in connected):
+            continue
+        prefix = _prefix(mask)
+        if prefix == 0:
+            gateway = route.next_hop
+            entries.append(RouteEntry("S*", 0, 0, f"[1/0] via {route.next_hop}"))
+        else:
+            entries.append(RouteEntry("S", net, prefix, f"[1/0] via {route.next_hop}"))
+    return RoutingTable(entries, gateway)
+
+
+def show_ip_route(cfg: Persona) -> str:
+    table = routing_table(cfg)
+    lines = [
+        "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP",
+        "       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area",
+        "       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2",
+        "       E1 - OSPF external type 1, E2 - OSPF external type 2",
+        "       i - IS-IS, su - IS-IS summary, L1 - IS-IS level-1, L2 - IS-IS level-2",
+        "       ia - IS-IS inter area, * - candidate default, U - per-user static route",
+        "       o - ODR, P - periodic downloaded static route, H - NHRP, l - LISP",
+        "       + - replicated route, % - next hop override",
+        "",
+        f"Gateway of last resort is {table.gateway} to network 0.0.0.0"
+        if table.gateway
+        else "Gateway of last resort is not set",
+        "",
+    ]
+
+    for e in (x for x in table.entries if x.prefix == 0):
+        lines.append(f"{_pad(e.code, 6)}0.0.0.0/0 {e.text}")
+
+    # Group the other routes under their classful network, as IOS does.
+    groups: dict[int, list[RouteEntry]] = {}
+    for e in (x for x in table.entries if x.prefix > 0):
+        major = network_of(e.net, prefix_to_mask(classful_prefix(e.net)))
+        groups.setdefault(major, []).append(e)
+    for major, group in sorted(groups.items()):
+        classful = classful_prefix(major)
+        masks = {e.prefix for e in group}
+        header = (
+            f"is variably subnetted, {len(group)} subnets, {len(masks)} masks"
+            if len(masks) > 1
+            else f"is subnetted, {len(group)} subnets"
+        )
+        lines.append(f"      {format_ip(major)}/{classful} {header}")
+        for e in sorted(group, key=lambda r: (r.net, r.prefix)):
+            lines.append(f"{_pad(e.code, 9)}{format_ip(e.net)}/{e.prefix} {e.text}")
+    return "\n".join(lines)
+
+
+def config_text(cfg: Persona) -> str:
+    out = [
+        "!",
+        f"version {cfg.ios_version.split('(')[0]}",
+        "service timestamps debug datetime msec",
+        "service timestamps log datetime msec",
+        "no service password-encryption",
+        "!",
+        f"hostname {cfg.hostname}",
+        "!",
+        "boot-start-marker",
+        "boot-end-marker",
+        "!",
+        f"enable secret 5 {cfg.enable_secret_hash}",
+        "!",
+        "no aaa new-model",
+        "!",
+    ]
+    out.extend(f"username {user.name} secret 5 {user.secret_hash}" for user in cfg.users)
+    out.extend(["!", "ip cef", "no ipv6 cef", "!"])
+    for iface in cfg.interfaces:
+        out.append(f"interface {iface.name}")
+        if iface.description:
+            out.append(f" description {iface.description}")
+        if iface.ip and iface.mask:
+            out.append(f" ip address {iface.ip} {iface.mask}")
+        else:
+            out.append(" no ip address")
+        if iface.shutdown:
+            out.append(" shutdown")
+        out.extend([" duplex auto", " speed auto", "!"])
+    out.extend(["ip forward-protocol nd", "!", "no ip http server", "!"])
+    out.extend(f"ip route {r.network} {r.mask} {r.next_hop}" for r in cfg.static_routes)
+    out.append("!")
+    out.extend(f"access-list {acl.id} {entry}" for acl in cfg.access_lists for entry in acl.entries)
+    out.append("!")
+    if cfg.banner_motd:
+        out.append(f"banner motd ^C{cfg.banner_motd}^C")
+    out.extend(["!", "line con 0", "line aux 0", "line vty 0 4", " login local", " transport input ssh telnet", "!"])
+    out.append("end")
+    return "\n".join(out)
+
+
+def show_running_config(cfg: Persona) -> str:
+    body = config_text(cfg)
+    return f"Building configuration...\n\nCurrent configuration : {len(body)} bytes\n{body}"
+
+
+def show_startup_config(cfg: Persona) -> str:
+    body = config_text(cfg)
+    return f"Using {len(body)} out of 262136 bytes\n{body}"
+
+
+def show_access_lists(cfg: Persona) -> str:
+    lines: list[str] = []
+    for acl in cfg.access_lists:
+        lines.append(f"{'Standard' if acl.id < 100 else 'Extended'} IP access list {acl.id}")
+        lines.extend(f"    {(i + 1) * 10} {entry}" for i, entry in enumerate(acl.entries))
+    return "\n".join(lines)
+
+
+def ping(target: str, reachable: bool) -> str:
+    return "\n".join(
+        [
+            "Type escape sequence to abort.",
+            f"Sending 5, 100-byte ICMP Echos to {target}, timeout is 2 seconds:",
+            "!!!!!" if reachable else ".....",
+            "Success rate is 100 percent (5/5), round-trip min/avg/max = 1/1/2 ms"
+            if reachable
+            else "Success rate is 0 percent (0/5)",
+        ]
+    )

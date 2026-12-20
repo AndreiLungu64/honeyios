@@ -38,7 +38,7 @@ Wireshark; CPU-only (Intel UHD, 16 GB). Second laptop: i7, 6 GB VRAM, 8 GB RAM (
 | Collector API + WebSocket | **FastAPI** + uvicorn | native WebSockets, serves built dashboard as static files |
 | Database | **asyncpg**, existing `migrations/*.sql` reused unchanged | same schema → existing data stays valid |
 | Validation / event schema | **Pydantic v2** (discriminated union on `type`, camelCase aliases) | same JSON on the wire as today |
-| LLM calls | **httpx** (OpenAI-compatible: Gemini + Ollama; Anthropic kept) | one code path |
+| LLM calls | **httpx** (OpenAI-compatible: Gemini, Ollama, OpenAI/OpenRouter) | one code path |
 | Tests / quality | pytest + pytest-asyncio, **ruff**, **mypy --strict** | "statically typed" argument for the dissertation |
 
 ## Target layout
@@ -100,7 +100,7 @@ R8. **Parity check**: run Python sensor + collector with the unchanged React das
 
 ## Phase 1 — Real LLM attacker (Gemini + Ollama)  · `src/honeyios/attacker/*`
 - Providers: `gemini` (OpenAI-compatible base `https://generativelanguage.googleapis.com/v1beta/openai`),
-  `ollama`, `openai`, `anthropic`, `mock`. Model chosen by `.env`, `--provider/--model` flags, and GUI dropdown;
+  `ollama`, `openai`, `mock`. Model chosen by `.env`, `--provider/--model` flags, and GUI dropdown;
   list Gemini models with the key at implementation time.
 - **Ollama on the second laptop**: check GPU (`nvidia-smi`; NVIDIA fully supported, AMD partly, Intel no).
   7-8B 4-bit models (`qwen2.5:7b`, `llama3.1:8b`, ~4.7 GB) fit 6 GB VRAM → seconds per step; `llama3.2:3b` fallback.
@@ -180,7 +180,7 @@ R8. **Parity check**: run Python sensor + collector with the unchanged React das
   → laptop's public IP blocked; Console tab runs VM-side (not blocked); admin SSH unaffected.
 - Real internet bots → bonus scanner/script data (no ground truth, reported separately).
 - `capture-attack.ps1`: `-Interface`/`-Target` params for laptop→VM capture.
-- **Remote rule (user's CLAUDE.md)**: one SSH connection per check, batched payload via `bash -s`, LF no BOM,
+- **Remote rule**: one SSH connection per check, batched payload via `bash -s`, LF no BOM,
   `-o BatchMode=yes -o ConnectTimeout=20`, no immediate retries.
 
 ## Phase 8 — Docs and dissertation alignment

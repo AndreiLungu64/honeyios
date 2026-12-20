@@ -1,0 +1,61 @@
+[project]
+name = "honeyios"
+version = "0.2.0"
+description = "Fake Cisco router honeypot that detects and blocks AI attack agents with prompt-injection traps"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+authors = [{ name = "Andrei Lungu" }]
+dependencies = [
+    "asyncpg>=0.32.0",
+    "asyncssh>=2.25.0",
+    "fastapi>=0.168.3",
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[project.scripts]
+honeyios-sensor = "honeyios.sensor.main:main"
+honeyios-repl = "honeyios.sensor.repl:main"
+honeyios-collector = "honeyios.collector.app:main"
+honeyios-migrate = "honeyios.collector.migrate:main"
+honeyios-db-create = "honeyios.collector.migrate:create_db_main"
+honeyios-db-reset = "honeyios.collector.migrate:reset_db_main"
+honeyios-attack = "honeyios.attacker.main:main"
+honeyios-simulate = "honeyios.simulate:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/honeyios"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["honeyios"]
+
+[dependency-groups]
+dev = [
+    "asyncpg-stubs>=0.32.0",
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
+]
