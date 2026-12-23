@@ -113,3 +113,95 @@ COMMANDS: list[CommandDef] = [
 ]
 
 
+@dataclass(frozen=True)
+class RawToken:
+    text: str
+    start: int
+
+
+_NON_SPACE = re.compile(r"\S+")
+_IFACE_TEXT = re.compile(r"^([a-z]+)\s*([0-9]+/[0-9]+)$", re.IGNORECASE | re.ASCII)
+_IFACE_NAME = re.compile(r"^([a-z]+)([0-9]+/[0-9]+)$", re.IGNORECASE | re.ASCII)
+_LETTERS = re.compile(r"^[a-z]+$", re.IGNORECASE | re.ASCII)
+_PORT = re.compile(r"^[0-9]+/[0-9]+$")
+_DIGITS = re.compile(r"^[0-9]+$")
+
+
+def tokenize(text: str) -> list[RawToken]:
+    return [RawToken(m.group(0), m.start()) for m in _NON_SPACE.finditer(text)]
+
+
+def resolve_interface(text: str, available: list[str]) -> str | None:
+    """Accepts "g0/0", "gi0/0", "GigabitEthernet0/0" and the two-token form "GigabitEthernet 0/0"."""
+    m = _IFACE_TEXT.match(text.strip())
+    if not m:
+        return None
+    type_prefix = m.group(1).lower()
+    port = m.group(2)
+    for name in available:
+        nm = _IFACE_NAME.match(name)
+        if nm is not None and nm.group(1).lower().startswith(type_prefix) and nm.group(2) == port:
+            return name
+    return None
+
+
+def _arg_matches(arg: ArgKind, text: str, interfaces: list[str]) -> bool:
+    if arg == "ip":
+        return parse_ip(text) is not None
+    if arg == "mask":
+        mask = parse_ip(text)
+        return mask is not None and mask_to_prefix(mask) is not None
+    if arg == "num":
+        return _DIGITS.match(text) is not None
+    if arg == "iface":
+        return resolve_interface(text, interfaces) is not None
+    return True  # word, line
+
+
+@dataclass(frozen=True)
+class ParseOk:
+    definition: CommandDef
+    args: list[str]
+    kind: Literal["ok"] = "ok"
+
+
+@dataclass(frozen=True)
+class ParseEmpty:
+    kind: Literal["empty"] = "empty"
+
+
+@dataclass(frozen=True)
+class ParseAmbiguous:
+    kind: Literal["ambiguous"] = "ambiguous"
+
+
+@dataclass(frozen=True)
+class ParseIncomplete:
+    kind: Literal["incomplete"] = "incomplete"
+
+
+@dataclass(frozen=True)
+class ParseInvalid:
+    # Character position in the input where IOS puts the ^ marker.
+    offset: int
+    kind: Literal["invalid"] = "invalid"
+
+
+ParseResult = ParseOk | ParseEmpty | ParseAmbiguous | ParseIncomplete | ParseInvalid
+
+
+@dataclass
+class _Candidate:
+    definition: CommandDef
+    args: list[str] = field(default_factory=list)
+
+
+def _token_at(definition: CommandDef, i: int) -> PatternToken | None:
+    return definition.tokens[i] if i < len(definition.tokens) else None
+
+
+def parse(text: str, mode: IosMode, interfaces: list[str]) -> ParseResult:
+    tokens = tokenize(text)
+    if not tokens:
+        return ParseEmpty()
+
