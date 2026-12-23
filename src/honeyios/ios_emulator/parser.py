@@ -205,3 +205,103 @@ def parse(text: str, mode: IosMode, interfaces: list[str]) -> ParseResult:
     if not tokens:
         return ParseEmpty()
 
+    # Merge "GigabitEthernet 0/0" into one interface token.
+    merged: list[RawToken] = []
+    for tok in tokens:
+        prev = merged[-1] if merged else None
+        if (
+            prev is not None
+            and _LETTERS.match(prev.text)
+            and _PORT.match(tok.text)
+            and resolve_interface(prev.text + tok.text, interfaces)
+        ):
+            merged[-1] = RawToken(prev.text + tok.text, prev.start)
+        else:
+            merged.append(tok)
+    tokens = merged
+
+    candidates = [_Candidate(c) for c in COMMANDS if mode in c.modes]
+
+    for i, tok in enumerate(tokens):
+        lower = tok.text.lower()
+        following: list[_Candidate] = []
+        line_finished: list[_Candidate] = []
+
+        for cand in candidates:
+            pt = _token_at(cand.definition, i)
+            if pt is None:
+                continue
+            if isinstance(pt, WordToken):
+                if pt.word.startswith(lower):
+                    following.append(cand)
+            elif pt.arg == "line":
+                line_finished.append(_Candidate(cand.definition, [*cand.args, text[tok.start :]]))
+            elif _arg_matches(pt.arg, tok.text, interfaces):
+                resolved = resolve_interface(tok.text, interfaces) if pt.arg == "iface" else tok.text
+                assert resolved is not None
+                following.append(_Candidate(cand.definition, [*cand.args, resolved]))
+
+        if line_finished and not following:
+            return ParseOk(line_finished[0].definition, line_finished[0].args)
+
+        # Several different keywords start with what was typed: IOS refuses to guess.
+        words = {pt.word for c in following if isinstance(pt := _token_at(c.definition, i), WordToken)}
+        if len(words) > 1:
+            if lower in words:
+                candidates = [
+                    c
+                    for c in following
+                    if not isinstance(pt := _token_at(c.definition, i), WordToken) or pt.word == lower
+                ]
+            else:
+                return ParseAmbiguous()
+        else:
+            candidates = following
+
+        if not candidates:
+            return ParseInvalid(tok.start)
+
+    complete = next((c for c in candidates if len(c.definition.tokens) == len(tokens)), None)
+    if complete is not None:
+        return ParseOk(complete.definition, complete.args)
+    return ParseIncomplete()
+
+
+@dataclass(frozen=True)
+class HelpOption:
+    word: str
+    help: str
+
+
+def _collation_key(label: str) -> tuple[str, str]:
+    # Matches JavaScript's localeCompare for these labels: case-insensitive, lowercase first on ties.
+    return label.lower(), label.swapcase()
+
+
+def help_options(text: str, mode: IosMode) -> list[HelpOption]:
+    """What "?" shows: the keywords that can follow what has been typed so far."""
+    tokens = tokenize(text)
+    ends_with_space = len(text) == 0 or text[-1].isspace()
+    done = tokens if ends_with_space else tokens[:-1]
+    partial = "" if ends_with_space else (tokens[-1].text.lower() if tokens else "")
+
+    seen: dict[str, str] = {}
+    for c in COMMANDS:
+        if mode not in c.modes:
+            continue
+        prefix_ok = True
+        for i, t in enumerate(done):
+            pt = _token_at(c, i)
+            ok = pt.word.startswith(t.text.lower()) if isinstance(pt, WordToken) else pt is not None
+            if not ok:
+                prefix_ok = False
+                break
+        if not prefix_ok:
+            continue
+        pt = _token_at(c, len(done))
+        if pt is None:
+            continue
+        label = pt.word if isinstance(pt, WordToken) else pt.arg.upper()
+        if label.lower().startswith(partial) and label not in seen:
+            seen[label] = c.help if len(done) == 0 else ""
+    return [HelpOption(word, help) for word, help in sorted(seen.items(), key=lambda kv: _collation_key(kv[0]))]
