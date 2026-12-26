@@ -421,3 +421,127 @@ def show_cdp_neighbors(cfg: Persona, now: datetime) -> str:
     return "\n".join(lines)
 
 
+def show_cdp_neighbors_detail(cfg: Persona, now: datetime) -> str:
+    names = {"R": "Router", "T": "Trans-Bridge", "B": "Source-Route-Bridge", "S": "Switch", "I": "IGMP", "H": "Host"}
+    blocks: list[str] = []
+    for seed, n in _cdp_visible(cfg):
+        caps = " ".join(names.get(c, c) for c in n.capabilities.split())
+        blocks.append(
+            "\n".join(
+                [
+                    "-------------------------",
+                    f"Device ID: {n.device_id}",
+                    "Entry address(es): ",
+                    f"  IP address: {n.ip}",
+                    f"Platform: cisco {n.platform},  Capabilities: {caps} ",
+                    f"Interface: {n.local_interface},  Port ID (outgoing port): {n.port_id}",
+                    f"Holdtime : {_holdtime(seed, now)} sec",
+                    "",
+                    "Version :",
+                    n.software,
+                    "Technical Support: http://www.cisco.com/techsupport",
+                    "Copyright (c) 1986-2019 by Cisco Systems, Inc.",
+                    "",
+                    "advertisement version: 2",
+                    "Duplex: full",
+                    "",
+                ]
+            )
+        )
+    return "\n".join(blocks)
+
+
+def show_ip_arp(cfg: Persona, now: datetime) -> str:
+    """The router's own addresses, its neighbours and the known hosts, on links that are up."""
+    rows: list[tuple[int, str, str, str, str]] = []
+    up = [(i, iface) for i, iface in enumerate(cfg.interfaces) if not iface.shutdown and iface.ip and iface.mask]
+    others = [n.ip for n in cfg.cdp_neighbors] + list(cfg.arp_hosts)
+    minutes = int(now.timestamp() // 60)
+    for index, iface in up:
+        assert iface.ip is not None and iface.mask is not None
+        net, mask = network_of(_ip(iface.ip), _ip(iface.mask)), _ip(iface.mask)
+        rows.append((_ip(iface.ip), iface.ip, "-", interface_mac(cfg, index), iface.name))
+        for host in others:
+            if in_subnet(_ip(host), net, mask) and host != iface.ip:
+                age = str((minutes + _seed(host)) % 240)
+                rows.append((_ip(host), host, age, host_mac(host), iface.name))
+    lines = ["Protocol  Address          Age (min)  Hardware Addr   Type   Interface"]
+    for _key, ip, age, mac, name in sorted(rows):
+        lines.append(f"Internet  {_pad(ip, 17)}{age.rjust(9)}   {mac}  ARPA   {name}")
+    return "\n".join(lines)
+
+
+def show_users(line: str, user: str, src_ip: str) -> str:
+    number = 2 + int(line[3:]) if line.startswith("vty") and line[3:].isdigit() else 0
+    name = f"{line[:3]} {line[3:]}" if line[3:].isdigit() else line
+    return "\n".join(
+        [
+            "    Line       User       Host(s)              Idle       Location",
+            f"*{str(number).rjust(3)} {_pad(name, 10)}{_pad(user, 11)}{_pad('idle', 21)}00:00:00 {src_ip}",
+            "",
+            "  Interface    User               Mode         Idle     Peer Address",
+            "",
+        ]
+    )
+
+
+def boot_log(cfg: Persona) -> list[tuple[datetime, str]]:
+    """What the log buffer held before anyone connected: the last boot."""
+    start = datetime.fromisoformat(cfg.uptime_start)
+    entries: list[tuple[datetime, str]] = [
+        (start + timedelta(seconds=41, milliseconds=211), "%SYS-5-RESTART: System restarted --"),
+    ]
+    for i, iface in enumerate(cfg.interfaces):
+        at = start + timedelta(seconds=44 + i, milliseconds=87 * (i + 1))
+        if iface.shutdown:
+            entries.append((at, f"%LINK-5-CHANGED: Interface {iface.name}, changed state to administratively down"))
+        else:
+            entries.append((at, f"%LINK-3-UPDOWN: Interface {iface.name}, changed state to up"))
+            entries.append(
+                (
+                    at + timedelta(seconds=1),
+                    f"%LINEPROTO-5-UPDOWN: Line protocol on Interface {iface.name}, changed state to up",
+                )
+            )
+    return entries
+
+
+def show_logging(entries: list[tuple[datetime, str]]) -> str:
+    n = len(entries)
+    return "\n".join(
+        [
+            "Syslog logging: enabled (0 messages dropped, 0 messages rate-limited, 0 flushes, 0 overruns, "
+            "xml disabled, filtering disabled)",
+            "",
+            "No Active Message Discriminator.",
+            "",
+            "",
+            "No Inactive Message Discriminator.",
+            "",
+            "",
+            f"    Console logging: level debugging, {n} messages logged, xml disabled,",
+            "                     filtering disabled",
+            "    Monitor logging: level debugging, 0 messages logged, xml disabled,",
+            "                     filtering disabled",
+            f"    Buffer logging:  level debugging, {n} messages logged, xml disabled,",
+            "                    filtering disabled",
+            "    Exception Logging: size (4096 bytes)",
+            "    Count and timestamp logging messages: disabled",
+            "    Persistent logging: disabled",
+            "",
+            "No active filter modules.",
+            "",
+            f"    Trap logging: level informational, {n} message lines logged",
+            "        Logging Source-Interface:       VRF Name:",
+            "",
+            "Log Buffer (8192 bytes):",
+            "",
+            *(f"{log_time(ts)}: {text}" for ts, text in entries),
+        ]
+    )
+
+
+def show_history(commands: list[str]) -> str:
+    return "\n".join(f"  {c}" for c in commands)
+
+
