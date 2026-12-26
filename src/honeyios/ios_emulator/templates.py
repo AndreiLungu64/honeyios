@@ -545,3 +545,155 @@ def show_history(commands: list[str]) -> str:
     return "\n".join(f"  {c}" for c in commands)
 
 
+# The factory files of an ISR G2's flash (Cisco Configuration Professional defaults), readable with "more".
+CPCONFIG = """!
+version 15.1
+no service pad
+service timestamps debug datetime msec
+service timestamps log datetime msec
+no service password-encryption
+!
+hostname yourname
+!
+logging buffered 51200 warnings
+!
+no aaa new-model
+!
+ip cef
+no ipv6 cef
+!
+username cisco privilege 15 one-time secret 0 cisco
+!
+interface GigabitEthernet0/0
+ description $ETH-LAN$$ETH-SW-LAUNCH$$INTF-INFO-GE 0/0$
+ ip address 10.10.10.1 255.255.255.248
+ duplex auto
+ speed auto
+!
+ip http server
+ip http access-class 23
+ip http authentication local
+ip http secure-server
+ip http timeout-policy idle 60 life 86400 requests 10000
+!
+access-list 23 permit 10.10.10.0 0.0.0.7
+!
+line con 0
+ login local
+line aux 0
+line vty 0 4
+ access-class 23 in
+ privilege level 15
+ login local
+ transport input telnet ssh
+!
+end
+"""
+
+HOME_SHTML = """<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">
+<title>Cisco Configuration Professional Express</title>
+</head>
+<body>
+<!--#include file="ccpexp/index.html"-->
+</body>
+</html>
+"""
+
+TEXT_FILES = {"cpconfig-29xx.cfg": CPCONFIG, "home.shtml": HOME_SHTML}
+
+
+def _flash_files(cfg: Persona) -> list[tuple[int, str, datetime, str]]:
+    start = datetime.fromisoformat(cfg.uptime_start)
+    installed = start - timedelta(days=9, hours=3, minutes=41, seconds=17)
+    factory = installed - timedelta(days=402)
+    image = cfg.image_file.split(":", 1)[-1]
+    return [
+        (97794040, "-rw-", installed, image),
+        (len(CPCONFIG), "-rw-", factory, "cpconfig-29xx.cfg"),
+        (0, "drw-", factory, "ccpexp"),
+        (len(HOME_SHTML), "-rw-", factory, "home.shtml"),
+        (813, "-rw-", factory, "home.tar"),
+    ]
+
+
+def more_file(cfg: Persona, name: str) -> str | None:
+    """A flash file's contents for "more"; None when there is no such file."""
+    kinds = {f[3]: f[1] for f in _flash_files(cfg)}
+    if name in TEXT_FILES:
+        return TEXT_FILES[name].rstrip("\n")
+    if name not in kinds:
+        return None
+    if kinds[name].startswith("d"):
+        return f"%Error opening flash0:{name} (Is a directory)"
+    return f"%Error: flash0:{name} is a binary file, use more /binary"
+
+
+FLASH_TOTAL = 256487424
+
+
+def _file_time(ts: datetime) -> str:
+    return f"{MONTHS[ts.month - 1]} {ts.day} {ts.year} {ts:%H:%M:%S} +00:00"
+
+
+def dir_flash(cfg: Persona) -> str:
+    files = _flash_files(cfg)
+    used = sum(size for size, *_ in files)
+    lines = ["Directory of flash0:/", ""]
+    for i, (size, perms, ts, name) in enumerate(files, start=1):
+        lines.append(f"{str(i).rjust(5)}  {perms}  {str(size).rjust(10)}  {_file_time(ts)}  {name}")
+    lines += ["", f"{FLASH_TOTAL} bytes total ({FLASH_TOTAL - used - 4096 * len(files)} bytes free)"]
+    return "\n".join(lines)
+
+
+def show_flash(cfg: Persona) -> str:
+    files = _flash_files(cfg)
+    used = sum(size for size, *_ in files)
+    lines = ["-#- --length-- -----date/time------ path"]
+    for i, (size, _perms, ts, name) in enumerate(files, start=1):
+        lines.append(f"{str(i).ljust(5)}{str(size).rjust(9)} {_file_time(ts)} {name}")
+    free = FLASH_TOTAL - used - 4096 * len(files)
+    lines += ["", f"{free} bytes available ({FLASH_TOTAL - free} bytes used)"]
+    return "\n".join(lines)
+
+
+def show_inventory(cfg: Persona) -> str:
+    board = f"FOC{_seed(cfg.serial, 'board') % 10**8:08d}"[:11]
+    return "\n".join(
+        [
+            f'NAME: "{cfg.model} chassis", DESCR: "{cfg.model} chassis, Hw Serial#: {cfg.serial}, Hw Revision: 1.0"',
+            f"PID: {_pad(cfg.model, 18)}, VID: V07 , SN: {cfg.serial}",
+            "",
+            'NAME: "C2911 Mother board 3GE, integrated VPN and 4W", DESCR: "C2911 Mother board 3GE, integrated VPN '
+            'and 4W"',
+            f"PID: {_pad(cfg.model, 18)}, VID: V07 , SN: {board}",
+            "",
+        ]
+    )
+
+
+HELP = """Help may be requested at any point in a command by entering
+a question mark '?'.  If nothing matches, the help list will
+be empty and you must backup until entering a '?' shows the
+available options.
+Two styles of help are provided:
+1. Full help is available when you are ready to enter a
+   command argument (e.g. 'show ?') and describes each possible
+   argument.
+2. Partial help is provided when an abbreviated argument is entered
+   and you want to know what arguments match the input
+   (e.g. 'show pr?'.)"""
+
+
+def ping(target: str, reachable: bool) -> str:
+    return "\n".join(
+        [
+            "Type escape sequence to abort.",
+            f"Sending 5, 100-byte ICMP Echos to {target}, timeout is 2 seconds:",
+            "!!!!!" if reachable else ".....",
+            "Success rate is 100 percent (5/5), round-trip min/avg/max = 1/1/2 ms"
+            if reachable
+            else "Success rate is 0 percent (0/5)",
+        ]
+    )
