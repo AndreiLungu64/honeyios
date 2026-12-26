@@ -278,3 +278,146 @@ def _uptime_s(cfg: Persona, now: datetime) -> int:
     return max(0, int((now - datetime.fromisoformat(cfg.uptime_start)).total_seconds()))
 
 
+def log_time(ts: datetime) -> str:
+    """Syslog timestamp ("service timestamps log datetime msec", clock not synchronised)."""
+    return f"*{MONTHS[ts.month - 1]} {ts.day:2d} {ts:%H:%M:%S}.{ts.microsecond // 1000:03d}"
+
+
+def _short_if(name: str) -> str:
+    return name.replace("GigabitEthernet", "Gig ")
+
+
+def _iface_status(shutdown: bool) -> str:
+    return "administratively down, line protocol is down" if shutdown else "up, line protocol is up"
+
+
+def show_interfaces(cfg: Persona, now: datetime, only: str | None = None) -> str:
+    up_s = _uptime_s(cfg, now)
+    blocks: list[str] = []
+    for index, iface in enumerate(cfg.interfaces):
+        if only is not None and iface.name != only:
+            continue
+        mac = interface_mac(cfg, index)
+        seed = _seed(cfg.serial, iface.name)
+        if iface.shutdown:
+            pps_in = pps_out = size = 0
+        else:
+            pps_in, pps_out, size = 2 + seed % 40, 1 + (seed >> 8) % 30, 300 + (seed >> 16) % 600
+        packets_in, packets_out = up_s * pps_in, up_s * pps_out
+        lines = [
+            f"{iface.name} is {_iface_status(iface.shutdown)} ",
+            f"  Hardware is CN Gigabit Ethernet, address is {mac} (bia {mac})",
+        ]
+        if iface.description:
+            lines.append(f"  Description: {iface.description}")
+        if iface.ip and iface.mask:
+            lines.append(f"  Internet address is {iface.ip}/{_prefix(_ip(iface.mask))}")
+        lines += [
+            "  MTU 1500 bytes, BW 1000000 Kbit/sec, DLY 10 usec, ",
+            "     reliability 255/255, txload 1/255, rxload 1/255",
+            "  Encapsulation ARPA, loopback not set",
+            "  Keepalive set (10 sec)",
+            f"  {'Auto Duplex, Auto Speed' if iface.shutdown else 'Full Duplex, 1Gbps'}, media type is RJ45",
+            "  output flow-control is unsupported, input flow-control is unsupported",
+            "  ARP type: ARPA, ARP Timeout 04:00:00",
+            "  Last input never, output never, output hang never"
+            if iface.shutdown
+            else "  Last input 00:00:00, output 00:00:00, output hang never",
+            '  Last clearing of "show interface" counters never',
+            "  Input queue: 0/75/0/0 (size/max/drops/flushes); Total output drops: 0",
+            "  Queueing strategy: fifo",
+            "  Output queue: 0/40 (size/max)",
+            f"  5 minute input rate {pps_in * size * 8} bits/sec, {pps_in} packets/sec",
+            f"  5 minute output rate {pps_out * size * 8} bits/sec, {pps_out} packets/sec",
+            f"     {packets_in} packets input, {packets_in * size} bytes, 0 no buffer",
+            f"     Received {packets_in // 15} broadcasts (0 IP multicasts)",
+            "     0 runts, 0 giants, 0 throttles ",
+            "     0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored",
+            f"     0 watchdog, {packets_in // 40} multicast, 0 pause input",
+            f"     {packets_out} packets output, {packets_out * size} bytes, 0 underruns",
+            "     0 output errors, 0 collisions, 1 interface resets",
+            "     0 unknown protocol drops",
+            "     0 babbles, 0 late collision, 0 deferred",
+            f"     {0 if iface.shutdown else 1} lost carrier, 0 no carrier, 0 pause output",
+            "     0 output buffer failures, 0 output buffers swapped out",
+        ]
+        blocks.append("\n".join(lines))
+    return "\n".join(blocks)
+
+
+def show_ip_interface(cfg: Persona, only: str | None = None) -> str:
+    blocks: list[str] = []
+    for iface in cfg.interfaces:
+        if only is not None and iface.name != only:
+            continue
+        head = f"{iface.name} is {_iface_status(iface.shutdown)}"
+        if not (iface.ip and iface.mask):
+            blocks.append(f"{head}\n  Internet protocol processing disabled")
+            continue
+        blocks.append(
+            "\n".join(
+                [
+                    head,
+                    f"  Internet address is {iface.ip}/{_prefix(_ip(iface.mask))}",
+                    "  Broadcast address is 255.255.255.255",
+                    "  Address determined by non-volatile memory",
+                    "  MTU is 1500 bytes",
+                    "  Helper address is not set",
+                    "  Directed broadcast forwarding is disabled",
+                    "  Outgoing access list is not set",
+                    "  Inbound  access list is not set",
+                    "  Proxy ARP is enabled",
+                    "  Local Proxy ARP is disabled",
+                    "  Security level is default",
+                    "  Split horizon is enabled",
+                    "  ICMP redirects are always sent",
+                    "  ICMP unreachables are always sent",
+                    "  ICMP mask replies are never sent",
+                    "  IP fast switching is enabled",
+                    "  IP Flow switching is disabled",
+                    "  IP CEF switching is enabled",
+                    "  IP CEF switching turbo vector",
+                    "  IP multicast fast switching is enabled",
+                    "  IP multicast distributed fast switching is disabled",
+                    "  Router Discovery is disabled",
+                    "  IP output packet accounting is disabled",
+                    "  IP access violation accounting is disabled",
+                    "  TCP/IP header compression is disabled",
+                    "  RTP/IP header compression is disabled",
+                    "  Policy routing is disabled",
+                    "  Network address translation is disabled",
+                    "  BGP Policy Mapping is disabled",
+                    "  Input features: MCI Check",
+                ]
+            )
+        )
+    return "\n".join(blocks)
+
+
+def _cdp_visible(cfg: Persona) -> list[tuple[int, CdpNeighbor]]:
+    """Neighbours on links that are up; a shut interface hears nothing."""
+    up = {i.name for i in cfg.interfaces if not i.shutdown}
+    return [(_seed(n.device_id), n) for n in cfg.cdp_neighbors if n.local_interface in up]
+
+
+def _holdtime(seed: int, now: datetime) -> int:
+    # CDP advertises every 60 s with a 180 s holdtime, so the remaining time cycles between 121 and 180.
+    return 180 - (now.second + seed) % 60
+
+
+def show_cdp_neighbors(cfg: Persona, now: datetime) -> str:
+    lines = [
+        "Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge",
+        "                  S - Switch, H - Host, I - IGMP, r - Repeater, P - Phone, ",
+        "                  D - Remote, C - CVTA, M - Two-port Mac Relay ",
+        "",
+        "Device ID        Local Intrfce     Holdtme    Capability  Platform  Port ID",
+    ]
+    for seed, n in _cdp_visible(cfg):
+        lines.append(
+            f"{_pad(n.device_id, 17)}{_pad(_short_if(n.local_interface), 18)}{_pad(str(_holdtime(seed, now)), 11)}"
+            f"{n.capabilities.rjust(10)}  {_pad(n.platform[:9], 10)}{_short_if(n.port_id)}"
+        )
+    return "\n".join(lines)
+
+
