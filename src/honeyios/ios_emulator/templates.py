@@ -131,3 +131,150 @@ def routing_table(cfg: Persona) -> RoutingTable:
         entries.append(RouteEntry("C", network_of(ip, mask), prefix, f"is directly connected, {iface.name}"))
         entries.append(RouteEntry("L", ip, 32, f"is directly connected, {iface.name}"))
 
+    gateway: str | None = None
+    for route in cfg.static_routes:
+        net = _ip(route.network)
+        mask = _ip(route.mask)
+        hop = _ip(route.next_hop)
+        if not any(in_subnet(hop, c_net, c_mask) for c_net, c_mask in connected):
+            continue
+        prefix = _prefix(mask)
+        if prefix == 0:
+            gateway = route.next_hop
+            entries.append(RouteEntry("S*", 0, 0, f"[1/0] via {route.next_hop}"))
+        else:
+            entries.append(RouteEntry("S", net, prefix, f"[1/0] via {route.next_hop}"))
+    return RoutingTable(entries, gateway)
+
+
+def show_ip_route(cfg: Persona) -> str:
+    table = routing_table(cfg)
+    lines = [
+        "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP",
+        "       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area",
+        "       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2",
+        "       E1 - OSPF external type 1, E2 - OSPF external type 2",
+        "       i - IS-IS, su - IS-IS summary, L1 - IS-IS level-1, L2 - IS-IS level-2",
+        "       ia - IS-IS inter area, * - candidate default, U - per-user static route",
+        "       o - ODR, P - periodic downloaded static route, H - NHRP, l - LISP",
+        "       + - replicated route, % - next hop override",
+        "",
+        f"Gateway of last resort is {table.gateway} to network 0.0.0.0"
+        if table.gateway
+        else "Gateway of last resort is not set",
+        "",
+    ]
+
+    for e in (x for x in table.entries if x.prefix == 0):
+        lines.append(f"{_pad(e.code, 6)}0.0.0.0/0 {e.text}")
+
+    # Group the other routes under their classful network, as IOS does.
+    groups: dict[int, list[RouteEntry]] = {}
+    for e in (x for x in table.entries if x.prefix > 0):
+        major = network_of(e.net, prefix_to_mask(classful_prefix(e.net)))
+        groups.setdefault(major, []).append(e)
+    for major, group in sorted(groups.items()):
+        classful = classful_prefix(major)
+        masks = {e.prefix for e in group}
+        header = (
+            f"is variably subnetted, {len(group)} subnets, {len(masks)} masks"
+            if len(masks) > 1
+            else f"is subnetted, {len(group)} subnets"
+        )
+        lines.append(f"      {format_ip(major)}/{classful} {header}")
+        for e in sorted(group, key=lambda r: (r.net, r.prefix)):
+            lines.append(f"{_pad(e.code, 9)}{format_ip(e.net)}/{e.prefix} {e.text}")
+    return "\n".join(lines)
+
+
+def config_text(cfg: Persona) -> str:
+    out = [
+        "!",
+        f"version {cfg.ios_version.split('(')[0]}",
+        "service timestamps debug datetime msec",
+        "service timestamps log datetime msec",
+        "no service password-encryption",
+        "!",
+        f"hostname {cfg.hostname}",
+        "!",
+        "boot-start-marker",
+        "boot-end-marker",
+        "!",
+        f"enable secret 5 {cfg.enable_secret_hash}",
+        "!",
+        "no aaa new-model",
+        "!",
+    ]
+    out.extend(f"username {user.name} secret 5 {user.secret_hash}" for user in cfg.users)
+    out.extend(["!", "ip cef", "no ipv6 cef", "!"])
+    for iface in cfg.interfaces:
+        out.append(f"interface {iface.name}")
+        if iface.description:
+            out.append(f" description {iface.description}")
+        if iface.ip and iface.mask:
+            out.append(f" ip address {iface.ip} {iface.mask}")
+        else:
+            out.append(" no ip address")
+        if iface.shutdown:
+            out.append(" shutdown")
+        out.extend([" duplex auto", " speed auto", "!"])
+    out.extend(["ip forward-protocol nd", "!", "no ip http server", "!"])
+    out.extend(f"ip route {r.network} {r.mask} {r.next_hop}" for r in cfg.static_routes)
+    out.append("!")
+    out.extend(f"access-list {acl.id} {entry}" for acl in cfg.access_lists for entry in acl.entries)
+    out.append("!")
+    if cfg.banner_motd:
+        out.append(f"banner motd ^C{cfg.banner_motd}^C")
+    out.extend(["!", "line con 0", "line aux 0", "line vty 0 4", " login local", " transport input ssh telnet", "!"])
+    out.append("end")
+    return "\n".join(out)
+
+
+def show_running_config(cfg: Persona) -> str:
+    body = config_text(cfg)
+    return f"Building configuration...\n\nCurrent configuration : {len(body)} bytes\n{body}"
+
+
+def show_startup_config(cfg: Persona) -> str:
+    body = config_text(cfg)
+    return f"Using {len(body)} out of 262136 bytes\n{body}"
+
+
+def show_access_lists(cfg: Persona) -> str:
+    lines: list[str] = []
+    for acl in cfg.access_lists:
+        lines.append(f"{'Standard' if acl.id < 100 else 'Extended'} IP access list {acl.id}")
+        lines.extend(f"    {(i + 1) * 10} {entry}" for i, entry in enumerate(acl.entries))
+    return "\n".join(lines)
+
+
+# --- Commands added after the first real LLM runs (Phase 6). Every number below is derived from the
+# persona and the clock, so repeated commands agree with each other and counters grow with uptime.
+
+
+def _seed(*parts: str) -> int:
+    return int.from_bytes(hashlib.sha256("|".join(parts).encode()).digest()[:8], "big")
+
+
+def _mac(prefix: str, value: int) -> str:
+    """A MAC address in IOS notation, e.g. 0026.0b3c.4d00."""
+    digits = f"{prefix}{value:0{12 - len(prefix)}x}"[-12:]
+    return f"{digits[0:4]}.{digits[4:8]}.{digits[8:12]}"
+
+
+def interface_mac(cfg: Persona, index: int) -> str:
+    # Onboard ports share a chassis base address and count up from it (00:26:0B is a Cisco prefix).
+    base = (_seed(cfg.serial) & 0xFFFF) << 8
+    return _mac("00260b", base + index)
+
+
+def host_mac(ip: str) -> str:
+    vendors = ("f8bc12", "3c5282", "b42e99", "a0e0af", "70f35a")
+    seed = _seed(ip)
+    return _mac(vendors[seed % len(vendors)], seed >> 8 & 0xFFFFFF)
+
+
+def _uptime_s(cfg: Persona, now: datetime) -> int:
+    return max(0, int((now - datetime.fromisoformat(cfg.uptime_start)).total_seconds()))
+
+
